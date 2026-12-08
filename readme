@@ -1,0 +1,142 @@
+# LogiTech Sistemas — Sistema de Gerenciamento de Chamados (PHP MVC)
+
+Aplicação web desenvolvida em **PHP 8.1+** seguindo a arquitetura **MVC (Model-View-Controller)**, com roteamento via Front Controller, URLs amigáveis, autoloading **PSR-4**, herança de Models e Controllers, regras de negócio para auditoria, renderização com layout mestre e proteção contra **XSS** e **CSRF**.
+
+---
+
+## Estrutura de Pastas do Projeto
+
+```text
+LogiTech/
+├── app/
+│   ├── Controllers/
+│   │   ├── BaseController.php      # Classe base abstrata dos controllers (render, redirect, JSON, CSRF)
+│   │   ├── ChamadoController.php   # CRUD completo, filtros, regras de auditoria e API REST
+│   │   └── TecnicoController.php   # Rotas de listagem e perfil de técnicos
+│   ├── Models/
+│   │   ├── BaseModel.php           # Classe base abstrata dos models (conexão PDO, buscarPorId, excluir)
+│   │   ├── Chamado.php             # Consultas de chamados, filtro por status e LEFT JOIN com técnicos
+│   │   └── Tecnico.php             # Gestão e listagem de técnicos ativos
+│   └── Views/
+│       ├── View.php                # Engine de renderização, escape XSS (escapar) e token CSRF (csrfField)
+│       ├── layouts/
+│       │   └── base.php            # Layout HTML principal compartilhado
+│       ├── partials/
+│       │   └── alertas.php         # Partial reutilizável para mensagens de sucesso e erro
+│       └── chamados/
+│           ├── listar.php          # Listagem com filtros rápidos por status e exclusão via POST
+│           ├── criar.php           # Formulário de abertura de chamado
+│           └── editar.php          # Formulário de edição com seleção automática de status/prioridade
+├── config/
+│   └── Database.php                # Conexão Singleton via PDO
+├── public/
+│   ├── index.php                   # Front Controller e resolução de rotas
+│   └── router.php                  # Roteador para suporte a URLs limpas no servidor embutido do PHP
+├── vendor/                         # Autoload PSR-4 gerado pelo Composer
+├── composer.json                   # Definição de dependências e mapeamento PSR-4 (App\ e Config\)
+├── database.sql                    # Script de criação/alteração das tabelas e chave estrangeira
+└── README.md                       # Documentação do projeto e histórico das atividades
+```
+
+---
+
+## Como Executar o Projeto
+
+1. **Instale/gere o autoload do Composer** (caso necessário):
+   ```bash
+   composer dump-autoload
+   ```
+2. **Configure o banco de dados** em `config/Database.php` e execute o script `database.sql` no seu SGBD.
+3. **Inicie o servidor embutido do PHP** apontando para `public/router.php`:
+   ```bash
+   php -S localhost:8000 -t public public/router.php
+   ```
+4. **Acesse no navegador**:
+   * Aplicação Web: `http://localhost:8000/chamado/listar`
+   * Endpoint API REST: `http://localhost:8000/chamado/apiListar`
+
+---
+
+## Histórico Completo das Atividades Implementadas
+
+### Etapa 1 — Arquitetura Base: Rotas, URLs Amigáveis e Autoloading PSR-4
+
+#### Nível 1 — Expansão de Rotas e Controladores (`TecnicoController`)
+* **Arquivo:** `app/Controllers/TecnicoController.php`
+* **Implementação:**
+  * Método `index()`: exibe uma listagem estática de técnicos de suporte (`ID`, `Nome` e `Função`).
+  * Método `perfil(string $id)`: recebe o identificador dinâmico pela URL e exibe o perfil consultado.
+* **Rotas:** `/tecnico/index` e `/tecnico/perfil/7` (também compatível com `?url=tecnico/perfil/7`).
+
+#### Nível 2 — URLs Amigáveis (Sem `?url=`)
+* **Arquivos:** `public/router.php` e `public/index.php`
+* **Implementação:**
+  * Criado `public/router.php` para interceptar requisições no servidor embutido do PHP: se o arquivo físico existir em `public/`, ele é servido diretamente (`return false`); caso contrário, a requisição é encaminhada para `public/index.php`.
+  * Adaptado `public/index.php` para extrair o caminho limpo via `parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH)` sempre que `$_GET['url']` não estiver presente, permitindo acessar rotas como `http://localhost:8000/chamado/criar`.  #### Nível 3 — Autoloading PSR-4 com Namespaces * **Arquivos:** `composer.json`, `public/index.php`, `app/Controllers/*` * **Implementação:** * Definidos os namespaces `App\Controllers`, `App\Models`, `App\Views` e `Config` em todas as classes do sistema, eliminando `require_once` manuais de classes. * No Front Controller (`public/index.php`), o carregamento ocorre via autoloader PSR-4 e a instanciação dinâmica resolve o nome qualificado completo (`"App\\Controllers\\{$controllerNome}"`), validando a existência da classe (`class_exists`) e do método (`method_exists`) antes de invocá-los com `call_user_func_array`.
+
+---
+
+### Etapa 2 — Camada de Dados: Filtros, Relacionamentos (`LEFT JOIN`) e `BaseModel`
+
+#### Nível 1 — Consultas Filtradas no Model e Rota de Teste
+* **Arquivos:** `app/Models/Chamado.php` e `app/Controllers/ChamadoController.php`
+* **Implementação:**
+  * Adicionado `Chamado::listarPorStatus(string $status): array` usando **Prepared Statements** (`WHERE c.status = :status`), protegendo a consulta contra **SQL Injection**.
+  * Criada a ação `ChamadoController::filtrar(string $status)` para testar e exibir chamados filtrados por status (`Aberto`, `Em Andamento` ou `Concluido`).
+
+#### Nível 2 — Novo Model `Tecnico` e Relacionamento no Banco
+* **Arquivos:** `database.sql`, `app/Models/Tecnico.php` e `app/Models/Chamado.php`
+* **Implementação:**
+  * Criada a tabela `tecnicos` (`id`, `nome`, `especialidade`, `ativo`) e adicionada a coluna opcional `tecnico_id` (`NULL` por padrão, `ON DELETE SET NULL`) com chave estrangeira na tabela `chamados`.
+  * Implementado `Tecnico.php` com os métodos `listarAtivos()` (`WHERE ativo = 1`) e `criar(string $nome, string$especialidade)`.
+  * Atualizado `Chamado::listarTodos()` (e `listarPorStatus()`) utilizando **`LEFT JOIN tecnicos t ON c.tecnico_id = t.id`** para trazer `tecnico_nome` mesmo quando o chamado ainda não possui técnico atribuído.
+
+#### Nível 3 — Classe Abstrata `BaseModel` (Herança e Reuso / DRY)
+* **Arquivos:** `app/Models/BaseModel.php`, `app/Models/Chamado.php` e `app/Models/Tecnico.php`
+* **Implementação:**
+  * Criada a classe abstrata `BaseModel` que inicializa `protected PDO $pdo = Database::getConexao()` no construtor e define `protected string $tabela`. * Centralizados os métodos genéricos `buscarPorId(int $id): ?array` e `excluir(int $id): bool` operando dinamicamente sobre `$this->tabela`.
+  * `Chamado` e `Tecnico` passaram a estender `BaseModel` (`extends BaseModel`), eliminando duplicação de código (**DRY**).
+
+---
+
+### Etapa 3 — Fluxo de Edição, Regras de Auditoria e `BaseController` (API REST)
+
+#### Nível 1 — Fluxo Completo de Edição (`editar` e `atualizar` com PRG)
+* **Arquivo:** `app/Controllers/ChamadoController.php`
+* **Implementação:**
+  * `editar(string $id = '0')`: converte `$id` para inteiro, consulta `buscarPorId($id)` e redireciona para a listagem com alerta de erro caso o chamado não exista.
+  * `atualizar()`: aceita exclusivamente requisições `POST`, valida `id`, `titulo`, `descricao`, `prioridade` e `status`, persiste as alterações no banco e aplica o padrão **PRG (Post/Redirect/Get)** para evitar reenvio acidental de formulário.
+
+#### Nível 2 — Regra de Negócio de Status e Bloqueio para Auditoria
+* **Arquivo:** `app/Controllers/ChamadoController.php`
+* **Implementação:**
+  * Antes de executar `excluir()` ou `atualizar()`, o controller consulta o estado atual do chamado no banco de dados (`buscarPorId()`).
+  * **Bloqueios aplicados quando `status === 'Concluido'`:**
+    1. Impede a exclusão do registro.
+    2. Impede a alteração da `prioridade` do chamado.
+  * Em ambos os casos, a operação é abortada e um alerta explicativo é exibido ao usuário via sessão.
+
+#### Nível 3 — `BaseController` e Endpoint JSON (API REST)
+* **Arquivos:** `app/Controllers/BaseController.php` e `app/Controllers/ChamadoController.php`
+* **Implementação:**
+  * Criada a classe abstrata `BaseController` com os utilitários protegidos `render()`, `redirect()`, `jsonResponse(array $dados, int$statusCode = 200)` e `validarCsrf()`.
+  * `ChamadoController` passou a herdar de `BaseController`.
+  * Criado o endpoint `ChamadoController::apiListar()` (`GET /chamado/apiListar`), que retorna todos os chamados em JSON com cabeçalho `Content-Type: application/json; charset=utf-8` e código HTTP `200 OK`.
+
+---
+
+### Etapa 4 — Camada de Apresentação: Views, Partials e Segurança (XSS + CSRF)
+
+#### Nível 1 — View de Edição (`app/Views/chamados/editar.php`)
+* **Arquivos:** `app/Views/View.php`, `app/Views/layouts/base.php` e `app/Views/chamados/editar.php`
+* **Implementação:**
+  * Renderizada dentro do layout mestre via `View::render('chamados/editar', ...)`.
+  * Formulário configurado com `action="?url=chamado/atualizar"` (`POST`) e `<input type="hidden" name="id">`.
+  * Campos `titulo`, `descricao`, `prioridade` e `<select name="status">` preenchidos com os dados do banco, marcando automaticamente a opção atual (`selected`) e sanitizando todas as saídas com `View::escapar()` (`htmlspecialchars` com `ENT_QUOTES | ENT_SUBSTITUTE` e `UTF-8`) contra **XSS**.
+
+#### Nível 2 — Parciais Reutilizáveis (`partials/alertas.php`) e Filtro Visual
+* **Arquivos:** `app/Views/partials/alertas.php`, `app/Views/chamados/listar.php`, `criar.php` e `editar.php`
+* **Implementação:**
+  * Extraído o bloco de exibição de feedback (`$mensagem` de sucesso e lista `$erros`) para `app/Views/partials/alertas.php`, incluído nas telas `listar.php`, `criar.php` e `editar.php`. * Adicionada barra de filtros rápidos em `listar.php` (**Todos**, **Abertos**, **Em Andamento**, **Concluídos**) que aciona a consulta filtrada no controller/model e destaca visualmente o filtro ativo.  #### Nível 3 — Proteção contra CSRF (Cross-Site Request Forgery) * **Arquivos:** `app/Views/View.php`, `app/Controllers/BaseController.php`, `app/Controllers/ChamadoController.php` e Views * **Implementação:** * Implementado `View::csrfField(): string`, que gera um token criptograficamente seguro via `bin2hex(random_bytes(32))`, armazena em `$_SESSION['csrf_token']` e retorna o campo oculto `<input type="hidden" name="csrf_token" value="...">`.
+  * Inserido `<?= View::csrfField() ?>` em todos os formulários `POST` do sistema (`criar.php`, `editar.php` e no formulário de exclusão em `listar.php`).
+  * Validação executada no servidor via `hash_equals()` antes de qualquer operação de escrita (`salvar`, `atualizar`, `excluir`), retornando **HTTP `403 Forbidden`** caso o token esteja ausente ou inválido.
